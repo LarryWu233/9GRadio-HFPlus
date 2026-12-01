@@ -112,7 +112,7 @@ class SettingsFragment : PreferenceFragmentCompat() {
             "pref_default_gain" to rtl,
             "pref_squelch_default" to false,
             "cat_v4" to (caps.directSampling || caps.biasTee),
-            "pref_ppm" to hardware).forEach { (key, visible) ->
+            "pref_ppm" to (hardware && caps.ppmCorrection)).forEach { (key, visible) ->
             findPreference<Preference>(key)?.isVisible = visible
         }
         // Receiver controls have one live source of truth in the main RF/Tune

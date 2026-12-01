@@ -802,7 +802,9 @@ class MainActivity : RadioThemedActivity() {
         setPlotZoom(prefs.getFloat(key,if(mode==DemodMode.ADSB) 1f else plotZoom),false)
     }
     private fun setPlotZoom(value: Float, save: Boolean = true) {
-        val window=SpectrumZoom.window(value)
+        val rateLimit = plotSpanLimit()
+        val minimum = viewModel.sampleRate.value.toFloat() / rateLimit
+        val window=SpectrumZoom.window(value.coerceAtLeast(minimum))
         plotZoom=window.total
         if(viewModel.decimation.value!=window.decimation) viewModel.setDecimation(window.decimation)
         val rate=viewModel.effectiveSampleRate()
@@ -822,6 +824,8 @@ class MainActivity : RadioThemedActivity() {
         binding.tvPlotZoom.text="SPAN\n" + if(span>=1_000_000) "${"%.2f".format(span/1e6)} MHz" else if(span>=1000) "${"%.1f".format(span/1e3)} kHz" else "$span Hz"
         binding.tvPlotZoom.contentDescription="显示宽度 ${binding.tvPlotZoom.text} · 全宽"
     }
+    private fun plotSpanLimit(): Int = minOf(viewModel.sampleRate.value.coerceAtLeast(1),
+        if (viewModel.capabilities.value.id == "rsp1") viewModel.capabilities.value.maxRfBandwidth else Int.MAX_VALUE)
     private fun updatePlotBandwidth() {
         val mode=viewModel.demodMode.value
         val raw=viewModel.ifBandwidthHz.value
@@ -865,7 +869,7 @@ class MainActivity : RadioThemedActivity() {
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val hz=runCatching { java.math.BigDecimal(input.text.toString()).multiply(java.math.BigDecimal.valueOf(multipliers[units.selectedItemPosition])).longValueExact() }.getOrNull()
-                val range=if(span) (rate/2048L).coerceAtLeast(1)..rate.toLong() else bwRangeFor(viewModel.demodMode.value).let { BW_STEPS[it.first].toLong()..BW_STEPS[it.second].toLong() }
+                val range=if(span) (rate/2048L).coerceAtLeast(1)..plotSpanLimit().toLong() else bwRangeFor(viewModel.demodMode.value).let { BW_STEPS[it.first].toLong()..BW_STEPS[it.second].toLong() }
                 if(hz==null || hz !in range) { input.error="${range.first}–${range.last} Hz"; return@setOnClickListener }
                 if(span) setPlotZoom(rate.toFloat()/hz) else viewModel.setIfBandwidth(hz.toInt())
                 updatePlotBandwidth(); dialog.dismiss()
@@ -1167,7 +1171,7 @@ class MainActivity : RadioThemedActivity() {
         // the actual hardware regardless of source type.
         val gainCount = (sdrService?.source?.getGainCount()
             ?: viewModel.getService()?.source?.getGainCount()
-            ?: RtlSdrDevice.GAIN_TABLE_DB_TENTHS.size)
+            ?: offlineGainCount())
             .coerceAtLeast(2)
 
         ctrlViews.sliderGain!!.apply {
@@ -1888,7 +1892,7 @@ class MainActivity : RadioThemedActivity() {
 
                 // Gain slider -- range may have changed if the IQ source changed.
                 ctrlViews.sliderGain?.let { slider ->
-                    val gainCount = (svc?.source?.getGainCount() ?: RtlSdrDevice.GAIN_TABLE_DB_TENTHS.size)
+                    val gainCount = (svc?.source?.getGainCount() ?: offlineGainCount())
                         .coerceAtLeast(1)
                     slider.valueFrom = 0f
                     slider.valueTo = (gainCount - 1).toFloat()
@@ -3113,6 +3117,7 @@ class MainActivity : RadioThemedActivity() {
                     }
                     is RtlSdrService.ConnectionState.Error -> {
                         updateConnectionUi(false)
+                        setupRsp1FrontEndControl()
                         showSnackbar("Error: ${state.message}")
                     }
                 }
@@ -3263,6 +3268,7 @@ class MainActivity : RadioThemedActivity() {
                 binding.waterfallView.setSampleRate(effectiveRate)
                 val magnification=SpectrumZoom.window(plotZoom).magnification
                 plotZoom=factor*magnification
+                if (rate / plotZoom > plotSpanLimit()) setPlotZoom(plotZoom, false)
                 updatePlotSpan()
                 val mode=viewModel.demodMode.value
                 val hz=viewModel.ifBandwidthHz.value.takeIf { it>0 } ?: mode.defaultBwHz
@@ -3349,6 +3355,7 @@ class MainActivity : RadioThemedActivity() {
      */
     private fun gainDbAtIndex(index: Int): Float {
         if (viewModel.capabilities.value.id == "airspyhf") return index.coerceIn(0, 8) * 6f
+        if (viewModel.capabilities.value.id == "rsp1") return index.coerceIn(0, 102).toFloat()
         val src = sdrService?.source ?: viewModel.getService()?.source
         return if (src != null) {
             // IqSource.getGainDb() returns the dB for the *current* index, not for an
@@ -3360,6 +3367,12 @@ class MainActivity : RadioThemedActivity() {
         } else {
             RtlSdrDevice.GAIN_TABLE_DB_TENTHS.getOrElse(index) { 0 } / 10f
         }
+    }
+
+    private fun offlineGainCount() = when (viewModel.capabilities.value.id) {
+        "rsp1" -> 103
+        "airspyhf" -> 9
+        else -> RtlSdrDevice.GAIN_TABLE_DB_TENTHS.size
     }
 
     /** Update the gain dB label from a gain-table index. */
@@ -3390,7 +3403,7 @@ class MainActivity : RadioThemedActivity() {
         if (sliderGain != null) {
             val gainCount = svc.source?.getGainCount()
                 ?.coerceAtLeast(2)
-                ?: RtlSdrDevice.GAIN_TABLE_DB_TENTHS.size
+                ?: offlineGainCount()
             sliderGain.valueFrom = 0f
             sliderGain.valueTo = (gainCount - 1).toFloat()
             sliderGain.setLabelFormatter { vv ->
@@ -3642,6 +3655,7 @@ class MainActivity : RadioThemedActivity() {
             addOnChangeListener { _, strength, fromUser -> if (fromUser) viewModel.setNoiseReductionStrength(strength) }
         }
         pagerAdapter.getViewAt(ControlsPagerAdapter.TAB_RF)?.let { ReceiverControlUi.apply(it, caps) }
+        setupRsp1FrontEndControl()
         (ctrlViews.switchOutOfBound?.parent as? View)?.isVisible = false
         ctrlViews.switchOutOfBound?.isEnabled = caps.id == "rtl"
         if (caps.id == "file") {
@@ -3653,14 +3667,14 @@ class MainActivity : RadioThemedActivity() {
         ctrlViews.sliderSquelch?.tooltipText = null
         binding.spectrumView.setSquelch(viewModel.squelch.value)
         ctrlViews.sliderGain?.isEnabled = caps.id != "file" && !viewModel.tunerAgcEnabled.value
-        ctrlViews.switchTunerAgc?.isEnabled = caps.id != "file"
+        ctrlViews.switchTunerAgc?.isEnabled = caps.id != "file" && caps.tunerAgc
         syncGainLabel(viewModel.gainIndex.value)
         ctrlViews.switchHardwareAgc?.isEnabled = caps.hardwareAgc
         ctrlViews.switchBiasTee?.isEnabled = caps.biasTee
         ctrlViews.spinnerDirectSampling?.isEnabled = caps.directSampling
         ctrlViews.switchHardwareAgc?.tooltipText = if (caps.hardwareAgc) null else "当前接收机不支持 RTL 数字 AGC"
         ctrlViews.switchBiasTee?.tooltipText = if (caps.biasTee) null else "当前接收机不支持偏置供电"
-        ctrlViews.spinnerDirectSampling?.tooltipText = if (caps.directSampling) null else "HF+ 无需 RTL 直采"
+        ctrlViews.spinnerDirectSampling?.tooltipText = if (caps.directSampling) null else "当前接收机无需 RTL 直采"
         modeChipGroups().forEach { group ->
             for (i in 0 until group.childCount) {
                 val chip = group.getChildAt(i) as? com.google.android.material.button.MaterialButton ?: continue
@@ -3668,6 +3682,29 @@ class MainActivity : RadioThemedActivity() {
                 chip.isEnabled = caps.supportsMode(mode)
                 chip.tooltipText = caps.modeAvailability(mode).reason
             }
+        }
+    }
+
+    private fun setupRsp1FrontEndControl() {
+        val button = pagerAdapter.getViewAt(ControlsPagerAdapter.TAB_RF)
+            ?.findViewById<com.google.android.material.button.MaterialButton>(R.id.btnRsp1FrontEnd) ?: return
+        val service = viewModel.getService()
+        val active = service?.source
+        button.isVisible = active is com.radiosport.ninegradio.source.Rsp1Source ||
+            (active == null && service?.capabilities?.id == "rsp1")
+        val profiles = com.radiosport.ninegradio.source.Rsp1FrontEnd.entries
+        val labels = arrayOf("SDRplay 原版", "通用克隆版")
+        button.text = "RSP1 前端 · ${labels[viewModel.rsp1FrontEnd().ordinal]}"
+        button.setOnClickListener {
+            AlertDialog.Builder(this)
+                .setTitle("RSP1 前端")
+                .setSingleChoiceItems(labels, viewModel.rsp1FrontEnd().ordinal) { dialog, index ->
+                    viewModel.setRsp1FrontEnd(profiles[index])
+                    setupRsp1FrontEndControl()
+                    dialog.dismiss()
+                }
+                .setNegativeButton("取消", null)
+                .show()
         }
     }
 
@@ -3705,7 +3742,8 @@ class MainActivity : RadioThemedActivity() {
         val src = svc?.source
         val isDriverMode = src is com.radiosport.ninegradio.source.RtlTcpSource
         val isUsbMode    = src is com.radiosport.ninegradio.source.RtlSdrDeviceSource ||
-            src is com.radiosport.ninegradio.source.AirspyHfSource || src == null
+            src is com.radiosport.ninegradio.source.AirspyHfSource ||
+            src is com.radiosport.ninegradio.source.Rsp1Source || src == null
 
         val driverInstalled = RtlSdrDriverApp.isInstalled(this)
         val driverLabel     = RtlSdrDriverApp.getAppLabel(this)
@@ -5338,13 +5376,12 @@ class MainActivity : RadioThemedActivity() {
 
                 val startMhz = ctrlViews.etScanTabStart?.text?.toString()?.toDoubleOrNull() ?: 136.0
                 val stopMhz  = ctrlViews.etScanTabStop?.text?.toString()?.toDoubleOrNull() ?: (startMhz + 38.0)
-                val startHz = (startMhz * 1_000_000).toLong()
-                    .coerceIn(RtlSdrDevice.MIN_FREQ_HZ, RtlSdrDevice.MAX_FREQ_HZ)
-                val stopHz  = (stopMhz * 1_000_000).toLong()
-                    .coerceIn(startHz + 1, RtlSdrDevice.MAX_FREQ_HZ)
+                val startHz = source.capabilities.browseFrequency((startMhz * 1_000_000).toLong())
+                val stopHz = source.capabilities.browseFrequency((stopMhz * 1_000_000).toLong())
+                if (startHz >= stopHz) { showSnackbar("扫描终点须高于起点"); return@setOnClickListener }
                 val stepHz  = ctrlViews.etScanTabStep?.text?.toString()?.toLongOrNull() ?: 12_500L
-                val snappedStartHz = FrequencyStepManager.snapToChannel(startHz, stepHz)
-                    .coerceIn(RtlSdrDevice.MIN_FREQ_HZ, RtlSdrDevice.MAX_FREQ_HZ)
+                val snappedStartHz = source.capabilities.browseFrequency(FrequencyStepManager.snapToChannel(startHz, stepHz))
+                    .coerceAtMost(stopHz - 1)
                 val sqlDb   = ctrlViews.etScanTabSquelch?.text?.toString()?.toFloatOrNull() ?: -80f
                 val dwellMs = ctrlViews.etScanTabDwell?.text?.toString()?.toLongOrNull() ?: 200L
                 val modeIdx = ctrlViews.spinnerScanTabMode?.selectedItemPosition ?: 0
@@ -5440,8 +5477,9 @@ class MainActivity : RadioThemedActivity() {
                 val (svc, source) = scanTabSource() ?: return@setOnClickListener
                 val startMhz = ctrlViews.etScanTabStart?.text?.toString()?.toDoubleOrNull() ?: 136.0
                 val stopMhz  = ctrlViews.etScanTabStop?.text?.toString()?.toDoubleOrNull() ?: (startMhz + 38.0)
-                val startHz = (startMhz * 1_000_000).toLong().coerceIn(RtlSdrDevice.MIN_FREQ_HZ, RtlSdrDevice.MAX_FREQ_HZ)
-                val stopHz  = (stopMhz * 1_000_000).toLong().coerceIn(startHz + 1, RtlSdrDevice.MAX_FREQ_HZ)
+                val startHz = source.capabilities.browseFrequency((startMhz * 1_000_000).toLong())
+                val stopHz = source.capabilities.browseFrequency((stopMhz * 1_000_000).toLong())
+                if (startHz >= stopHz) { showSnackbar("扫描终点须高于起点"); return@setOnClickListener }
                 val modeIdx = ctrlViews.spinnerScanTabMode?.selectedItemPosition ?: 0
                 val mode    = DemodMode.values().getOrElse(modeIdx) { DemodMode.NFM }
                 // Same squelch controls the regular scan uses — search mode

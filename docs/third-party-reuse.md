@@ -83,3 +83,9 @@ Google Oboe、SDR++ Android AAudio 音频模块本轮仅阅读。实收证据指
 - 回中动画使用该依赖链已有的 **AndroidX DynamicAnimation 1.0.0** `SpringAnimation`，Apache-2.0。没有自行实现弹簧积分器；原 `TuningMath.rate` 与硬件命令调度不改。
 - AndroidX Preference 继续负责保存、依赖与监听，新布局和开关 widget 只调整显示。没有引入 Compose 或更换 DSP／驱动。
 - 用户指定的 [hamen/material-3-skill](https://github.com/hamen/material-3-skill) 为设计参考，MIT；未将其 Compose 示例作为应用实现。映射、所读内容摘要与验证边界见 [Views 设计规范](ui/material3-views.md)。
+
+## RSP1 实验版
+
+- 复用 [libmirisdr-5](https://github.com/ericek111/libmirisdr-5) 提交 `6392af06ba02154765ecb8d1ddc29dbe3c62b402` 的 MSI2500/MSI001 初始化、采样率、频率、增益及 252_S16 IQ 转换代码。选择按 GPL-3.0 与本项目组合分发。版权声明、GPL-2.0 文本及原始文件校验值收录于 `app/src/main/cpp/vendor/libmirisdr-5/`，许可也随 APK 提供。
+- 原始归档的 SHA-256 为 `f1cb09a357786e3de0427a6b8c55e33ee6427a507f5fab4cecd92890ab63fbc5`。`UPSTREAM-SHA256SUMS` 记录修改前文件。改动集中于授权 FD 打开时选择前端配置、保留第一个 USB 控制错误、限制控制超时、修复 32 位包地址移位及一处格式说明符。
+- `rsp1_driver.c` 用已有的 libusb 进行 USB 传输和取消，调用上游寄存器和数据转换实现。JNI 把上游的左对齐有符号 16 位值归一化成 Float32，送入现有 `IqSource` 契约。解调和录制格式沿用现有接收链路。

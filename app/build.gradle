@@ -42,6 +42,14 @@ android {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
+        rsp1Preview {
+            initWith release
+            applicationIdSuffix '.rsp1'
+            versionNameSuffix '-rsp1-experimental.1'
+            signingConfig signingConfigs.debug
+            matchingFallbacks = ['release']
+            externalNativeBuild { cmake { arguments '-DNINEGRADIO_PACKAGE_VARIANT=rsp1Preview' } }
+        }
         debug {
             debuggable true
             jniDebuggable true

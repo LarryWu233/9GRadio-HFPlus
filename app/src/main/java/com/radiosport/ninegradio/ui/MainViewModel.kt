@@ -33,9 +33,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val db = (application as com.radiosport.ninegradio.RtlSdrApplication).database
     private val prefs = application.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     private var profileId = prefs.getString("activeDevice", "rtl") ?: "rtl"
-    private val _capabilities = MutableStateFlow(if (profileId == "airspyhf") DeviceCapabilities.airspy(
-        prefs.getString("device_airspyhf_rates",null)?.split(',')?.mapNotNull { it.toIntOrNull()?.takeIf { r -> r>0 } }?.takeIf { it.isNotEmpty() }
-            ?: listOf(prefs.getInt("device_airspyhf_rate",768000).coerceAtLeast(1))) else DeviceCapabilities.RTL)
+    private val _capabilities = MutableStateFlow(when (profileId) {
+        "rsp1" -> DeviceCapabilities.RSP1
+        "airspyhf" -> DeviceCapabilities.airspy(
+            prefs.getString("device_airspyhf_rates",null)?.split(',')?.mapNotNull { it.toIntOrNull()?.takeIf { r -> r>0 } }?.takeIf { it.isNotEmpty() }
+                ?: listOf(prefs.getInt("device_airspyhf_rate",768000).coerceAtLeast(1)))
+        else -> DeviceCapabilities.RTL
+    })
     val capabilities: StateFlow<DeviceCapabilities> = _capabilities
     val availableSampleRates: IntArray get() = _capabilities.value.sampleRates.toIntArray()
     private val _receiverEnabled = MutableStateFlow(prefs.getBoolean("receiverEnabled", true))
@@ -127,17 +131,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             sourceProfileLoaded = true
             profileId = caps.id
             val key = "device_${profileId}_"
-            _centerFreqHz.value = caps.browseFrequency(prefs.getLong(key + "freq", if (caps.floatIq) 10_000_000 else 100_000_000))
-            _demodMode.value = runCatching { DemodMode.valueOf(prefs.getString(key + "mode", if (caps.floatIq) "AM" else "NFM")!!) }
-                .getOrDefault(if (caps.floatIq) DemodMode.AM else DemodMode.NFM)
+            _centerFreqHz.value = caps.browseFrequency(prefs.getLong(key + "freq", caps.defaultFrequencyHz))
+            _demodMode.value = runCatching { DemodMode.valueOf(prefs.getString(key + "mode", caps.defaultMode.name)!!) }
+                .getOrDefault(caps.defaultMode)
             if (!caps.supportsMode(_demodMode.value)) _demodMode.value = DemodMode.AM
             _ifBandwidthHz.value = validWidth(_demodMode.value,
                 prefs.getInt(key + "width", prefs.getInt(modeKey(_demodMode.value, "ifBandwidth"), 0)))
             _sampleRate.value = caps.nearestRate(prefs.getInt(key + "rate", service.source?.getSampleRate() ?: 1920000))
-            _gainIndex.value = prefs.getInt(key + "gain", if (caps.floatIq) 0 else 26)
+            _gainIndex.value = prefs.getInt(key + "gain", caps.defaultGainIndex)
                 .coerceIn(0, ((service.source?.getGainCount() ?: 29) - 1).coerceAtLeast(0))
-            _tunerAgcEnabled.value = prefs.getBoolean(key + "agc", caps.floatIq)
-            _ppm.value = prefs.getInt(key + "ppm", 0)
+            _tunerAgcEnabled.value = caps.tunerAgc && prefs.getBoolean(key + "agc", caps.id == "airspyhf")
+            _ppm.value = if (caps.ppmCorrection) prefs.getInt(key + "ppm", 0) else 0
             _hardwareAgcEnabled.value = caps.hardwareAgc && prefs.getBoolean(key + "hwAgc", false)
             _biasTee.value = caps.biasTee && prefs.getBoolean(key + "bias", false)
             _directSampling.value = if (caps.directSampling) prefs.getInt(key + "direct", 0) else 0
@@ -323,7 +327,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // Persistent settings
     private val _centerFreqHz = MutableStateFlow(prefs.getLong("device_${profileId}_freq",
-        prefs.getLong("freq", if (profileId == "airspyhf") 10_000_000 else 100_000_000)))
+        if (profileId == DeviceCapabilities.RSP1.id) _capabilities.value.defaultFrequencyHz
+        else prefs.getLong("freq", _capabilities.value.defaultFrequencyHz)))
     val centerFreqHz: StateFlow<Long> = _centerFreqHz
 
     private val _demodMode = MutableStateFlow(
@@ -368,21 +373,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // nearestSampleRate() snaps within the correct band (low-rate ≤300 kS/s or
     // main ≥900 kS/s) so a dead-zone value never reaches the hardware.
     private val _sampleRate = MutableStateFlow(
-        (if(profileId=="airspyhf") prefs.getInt("device_airspyhf_rate",prefs.getInt("rate",768000)).coerceAtLeast(1)
-         else RtlSdrDevice.nearestSampleRate(prefs.getInt("rate", 1_920_000))).also { snapped ->
+        (when (profileId) {
+            "rsp1" -> DeviceCapabilities.RSP1.nearestRate(prefs.getInt("device_rsp1_rate", 2_000_000))
+            "airspyhf" -> prefs.getInt("device_airspyhf_rate",prefs.getInt("rate",768000)).coerceAtLeast(1)
+            else -> RtlSdrDevice.nearestSampleRate(prefs.getInt("rate", 1_920_000))
+        }).also { snapped ->
             val saved = prefs.getInt("rate", 1_920_000)
             if (snapped != saved) prefs.edit().putInt("rate", snapped).apply()
         }
     )
     val sampleRate: StateFlow<Int> = _sampleRate
 
-    private val _gainIndex = MutableStateFlow(prefs.getInt("gain", 26))
+    private val _gainIndex = MutableStateFlow(if (profileId == DeviceCapabilities.RSP1.id)
+        prefs.getInt("device_rsp1_gain", DeviceCapabilities.RSP1.defaultGainIndex).coerceIn(0, 102)
+        else prefs.getInt("gain", 26))
     val gainIndex: StateFlow<Int> = _gainIndex
 
     private val _gainMode = MutableStateFlow(prefs.getInt("gainMode", RtlSdrDevice.GAIN_MODE_MANUAL))
     val gainMode: StateFlow<Int> = _gainMode
 
-    private val _tunerAgcEnabled = MutableStateFlow(prefs.getBoolean("tunerAgc", false))
+    private val _tunerAgcEnabled = MutableStateFlow(_capabilities.value.tunerAgc && prefs.getBoolean("tunerAgc", false))
     val tunerAgcEnabled: StateFlow<Boolean> = _tunerAgcEnabled
 
     private val _hardwareAgcEnabled = MutableStateFlow(prefs.getBoolean("hardwareAgc", false))
@@ -507,6 +517,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         pendingDevice = null
         svc.reconnect(usbDevice, _receiverEnabled.value)
+    }
+
+    fun rsp1FrontEnd() = com.radiosport.ninegradio.source.Rsp1FrontEnd.fromPreference(
+        prefs.getString(com.radiosport.ninegradio.source.Rsp1FrontEnd.PREFERENCE, null))
+
+    fun setRsp1FrontEnd(frontEnd: com.radiosport.ninegradio.source.Rsp1FrontEnd) {
+        if (frontEnd == rsp1FrontEnd()) return
+        if (profileId == DeviceCapabilities.RSP1.id) {
+            saveJob?.cancel()
+            saveDeviceSettings()
+        }
+        prefs.edit().putString(com.radiosport.ninegradio.source.Rsp1FrontEnd.PREFERENCE, frontEnd.name).apply()
+        val source = sdrService?.source
+        if (source == null || source is com.radiosport.ninegradio.source.Rsp1Source) {
+            val device = (source as? com.radiosport.ninegradio.source.Rsp1Source)?.usbDevice
+                ?: detectUsbDevices().firstOrNull { com.radiosport.ninegradio.source.Rsp1Source.isSupported(it) }
+            device?.let { connectDevice(it) }
+        }
     }
 
     /**
@@ -941,6 +969,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setGainMode(mode: Int) {
+        if (!_capabilities.value.tunerAgc) return
         _gainMode.value = mode
         sdrService?.setGainMode(mode)
         prefs.edit().putInt("gainMode", mode).apply()
@@ -952,6 +981,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setTunerAgc(enabled: Boolean) {
+        if (!_capabilities.value.tunerAgc) return
         scheduleSave()
         _tunerAgcEnabled.value = enabled
         sdrService?.setTunerAgc(enabled)
@@ -1024,6 +1054,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setPpm(ppm: Int) {
+        if (!_capabilities.value.ppmCorrection) return
         scheduleSave()
         _ppm.value = ppm
         sdrService?.setPpm(ppm)

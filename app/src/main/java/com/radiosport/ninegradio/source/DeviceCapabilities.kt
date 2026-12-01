@@ -11,7 +11,14 @@ data class DeviceCapabilities(
     val biasTee: Boolean = true,
     val hardwareAgc: Boolean = true,
     val floatIq: Boolean = false,
-    val blockSamples: Int = 8192
+    val blockSamples: Int = 8192,
+    val tunerAgc: Boolean = true,
+    val ppmCorrection: Boolean = true,
+    val defaultFrequencyHz: Long = 100_000_000,
+    val defaultMode: DemodMode = DemodMode.NFM,
+    val defaultGainIndex: Int = 26,
+    val defaultRate: Int = 1_920_000,
+    val maxRfBandwidth: Int = Int.MAX_VALUE
 ) {
     fun supportsFrequency(hz: Long) = frequencyRanges.any { hz in it }
     fun supportsBrowsing(hz: Long) = hz in frequencyRanges.minOf { it.first }..frequencyRanges.maxOf { it.last }
@@ -25,7 +32,7 @@ data class DeviceCapabilities(
         ?: nearestFrequency(target)
 
     fun nearestRate(rate: Int) = sampleRates.minBy { abs(it.toLong() - rate) }
-    fun maxChannelBandwidth(rate: Int): Int = minOf((rate*0.9).toInt(),if(id=="airspyhf") 660000 else Int.MAX_VALUE)
+    fun maxChannelBandwidth(rate: Int): Int = minOf((rate * 0.9).toInt(), maxRfBandwidth)
     fun scanRanges(start: Long, stop: Long): List<LongRange> = frequencyRanges.mapNotNull {
         val lo = maxOf(start, it.first)
         val hi = minOf(stop, it.last)
@@ -42,6 +49,15 @@ data class DeviceCapabilities(
             com.radiosport.ninegradio.usb.RtlSdrDevice.SAMPLE_RATES.toList())
         fun airspy(rates: List<Int> = listOf(768000)) = DeviceCapabilities(
             "airspyhf", listOf(500L..31_000_000L, 64_000_000L..260_000_000L), rates,
-            directSampling = false, biasTee = false, hardwareAgc = false, floatIq = true, blockSamples = 4096)
+            directSampling = false, biasTee = false, hardwareAgc = false, floatIq = true, blockSamples = 4096,
+            defaultFrequencyHz = 10_000_000, defaultMode = DemodMode.AM, defaultGainIndex = 0,
+            defaultRate = rates.filter { it <= 768_000 }.maxOrNull() ?: rates.min(),
+            maxRfBandwidth = 660_000)
+        val RSP1 = DeviceCapabilities(
+            "rsp1", listOf(10_000L..2_000_000_000L), listOf(2_000_000, 2_400_000),
+            directSampling = false, biasTee = false, hardwareAgc = false, floatIq = true, blockSamples = 6048,
+            tunerAgc = false, ppmCorrection = false, defaultFrequencyHz = 10_000_000,
+            defaultMode = DemodMode.AM, defaultGainIndex = 43, defaultRate = 2_000_000,
+            maxRfBandwidth = 1_536_000)
     }
 }

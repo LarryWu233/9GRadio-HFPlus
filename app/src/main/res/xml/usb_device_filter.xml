@@ -6,6 +6,8 @@
     0x0BDA = 3034 (Realtek VID)
 -->
 <resources>
+    <!-- RSP1 and compatible MSI2500/MSI001 clones: 0x1df7 / 0x2500 -->
+    <usb-device vendor-id="7671" product-id="9472" />
     <!-- Airspy HF+ / Discovery: 0x03eb / 0x800c -->
     <usb-device vendor-id="1003" product-id="32780" />
     <!-- RTL-SDR Blog V4 (R828D / 0x2838) -->

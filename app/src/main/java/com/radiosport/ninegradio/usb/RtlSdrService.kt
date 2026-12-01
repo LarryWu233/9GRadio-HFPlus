@@ -221,8 +221,7 @@ class RtlSdrService : Service() {
                     @Suppress("DEPRECATION") intent.getParcelableExtra(EXTRA_DEVICE)
                 startForegroundNotification()
                 if (usbDevice != null) {
-                    val usbManager = getSystemService(USB_SERVICE) as UsbManager
-                    switchSource({ UsbSources.create(usbManager, usbDevice) })
+                    reconnect(usbDevice)
                 }
             }
             ACTION_START_TCP -> {
@@ -271,14 +270,20 @@ class RtlSdrService : Service() {
             _connectionState.value = ConnectionState.Connecting
             val next = factory()
             try {
-                check(next.open()) { "Failed to open ${next.getSourceName()}" }
+                check(next.open()) { next.statusFlow.value.error ?: "Failed to open ${next.getSourceName()}" }
                 // Like SDR++'s Airspy HF+ source, configure the selected device
                 // rate before starting either the receiver or its DSP clock.
                 // A new HF+ profile keeps the driver's preferred 768 kS/s;
                 // a saved profile supplies its own rate instead of an RTL rate.
+                val saved = getSharedPreferences("rtlsdr_prefs", MODE_PRIVATE)
+                val caps = next.capabilities
+                val rsp1 = next is com.radiosport.ninegradio.source.Rsp1Source
+                val key = "device_${caps.id}_"
+                val savedMode = runCatching {
+                    DemodMode.valueOf(saved.getString(key + "mode", caps.defaultMode.name)!!)
+                }.getOrDefault(caps.defaultMode)
                 val requestedRate = rateOverride ?: if (next.capabilities.floatIq)
-                    getSharedPreferences("rtlsdr_prefs",MODE_PRIVATE)
-                        .getInt("device_${next.capabilities.id}_rate",next.getSampleRate())
+                    saved.getInt(key + "rate", next.getSampleRate())
                     else pendingSampleRate
                 check(next.setSampleRate(next.capabilities.nearestRate(requestedRate))) {
                     "Failed to configure ${next.getSourceName()} sample rate"
@@ -294,11 +299,15 @@ class RtlSdrService : Service() {
                 dspEngine = engine
                 engine.setRecordingPlaybackMuted(playbackMonitorMuted)
                 audioContent.attach(engine)
-                val saved=getSharedPreferences("rtlsdr_prefs",MODE_PRIVATE)
-                val initialMode=(next as? com.radiosport.ninegradio.source.FileIqSource)?.mode ?: requestedMode ?: runCatching { DemodMode.valueOf(saved.getString("device_${next.capabilities.id}_mode",
+                val initialMode=(next as? com.radiosport.ninegradio.source.FileIqSource)?.mode ?: (if (rsp1) restore?.mode ?: savedMode else requestedMode) ?: runCatching { DemodMode.valueOf(saved.getString("device_${next.capabilities.id}_mode",
                     saved.getString("demod",if(next.capabilities.floatIq) "AM" else "NFM"))!!) }.getOrDefault(DemodMode.AM)
                 engine.setDemodMode(if(next.capabilities.supportsMode(initialMode)) initialMode else DemodMode.AM)
                 requestedMode=engine.controlSnapshot().mode
+                if (rsp1) {
+                    engine.setCarrierFrequency(caps.nearestFrequency(saved.getLong(key + "freq", caps.defaultFrequencyHz)))
+                    next.setGain(saved.getInt(key + "gain", caps.defaultGainIndex))
+                    check(!next.statusFlow.value.streamRestartRequired) { next.statusFlow.value.error ?: "RSP1 设置失败" }
+                }
                 if (pendingFftSize > 0) engine.setFftSize(pendingFftSize)
                 engine.setFftDecimation(pendingFftDecimation)
                 engine.setNoiseBlankerEnabled(pendingNoiseBlanker)
@@ -426,12 +435,22 @@ class RtlSdrService : Service() {
 
     fun reconnect(usbDevice: UsbDevice, start: Boolean = true) {
         val manager = getSystemService(USB_SERVICE) as UsbManager
-        val factory = { UsbSources.create(manager, usbDevice) }
+        val factory = {
+            val prefs = getSharedPreferences("rtlsdr_prefs", MODE_PRIVATE)
+            UsbSources.create(manager, usbDevice, com.radiosport.ninegradio.source.Rsp1FrontEnd.fromPreference(
+                prefs.getString(com.radiosport.ninegradio.source.Rsp1FrontEnd.PREFERENCE, null)))
+        }
+        selectedCapabilities = when {
+            com.radiosport.ninegradio.source.Rsp1Source.isSupported(usbDevice) -> DeviceCapabilities.RSP1
+            com.radiosport.ninegradio.source.AirspyHfSource.isSupported(usbDevice) -> DeviceCapabilities.airspy()
+            else -> DeviceCapabilities.RTL
+        }
         selectedFactory = factory
         receiverWanted = start
         if (start) switchSource(factory) else disconnectSource()
     }
     fun connectTcp(host: String, port: Int = DEFAULT_TCP_PORT) {
+        selectedCapabilities = DeviceCapabilities.RTL
         val factory = { RtlTcpSource(host, port) }
         selectedFactory = factory
         switchSource(factory)

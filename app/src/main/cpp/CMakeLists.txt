@@ -29,6 +29,13 @@ target_link_libraries(ninegradio_airspyhf usb-1.0 log m)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+add_library(ninegradio_rsp1 SHARED rsp1_driver.c rsp1_jni.cpp)
+target_include_directories(ninegradio_rsp1 PRIVATE
+    ${USB_ROOT}/libusb ${CMAKE_CURRENT_SOURCE_DIR}/vendor/libmirisdr-5/include)
+target_compile_definitions(ninegradio_rsp1 PRIVATE mirisdr_STATIC)
+target_compile_options(ninegradio_rsp1 PRIVATE -O3 -fvisibility=hidden)
+target_link_libraries(ninegradio_rsp1 usb-1.0 log m)
+
 # ── mbelib-neo: AMBE/IMBE vocoder (vendored in cpp/mbelib-neo/) ──────────────
 # Source: https://github.com/arancormonk/mbelib-neo (GPL-2.0-or-later)
 # v2.0.0 — new API: process functions return int, take mbe_process_result*.

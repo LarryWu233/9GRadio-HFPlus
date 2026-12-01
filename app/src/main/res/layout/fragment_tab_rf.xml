@@ -20,6 +20,14 @@
         android:text="射频控制" android:textColor="?attr/radioLink" android:textSize="14sp"
         android:textAllCaps="true" android:letterSpacing="0.01" android:layout_marginBottom="8dp"/>
 
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/btnRsp1FrontEnd"
+        style="@style/Widget.Material3.Button.OutlinedButton"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="6dp"
+        android:visibility="gone" />
+
     <!-- Gain -->
     <LinearLayout android:id="@+id/rowReceiverGain" android:layout_width="match_parent" android:layout_height="wrap_content"
         android:orientation="horizontal" android:gravity="center_vertical">

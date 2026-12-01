@@ -13,12 +13,13 @@ object ReceiverControlUi {
         val hf = caps.id == "airspyhf"
         show(R.id.rowReceiverGain, liveHardware)
         show(R.id.tvReceiverGainHint, liveHardware)
-        show(R.id.rowReceiverAgc, liveHardware)
+        show(R.id.rowReceiverAgc, liveHardware && caps.tunerAgc)
         show(R.id.rowRtlAgc, caps.hardwareAgc)
         show(R.id.rowBiasTee, caps.biasTee)
         show(R.id.rowDirectSampling, caps.directSampling)
         show(R.id.tvReceiverHardwareTitle, caps.biasTee || caps.directSampling)
-        (root.findViewById<View>(R.id.sliderPpm)?.parent as? View)?.visibility = if (liveHardware) View.VISIBLE else View.GONE
+        (root.findViewById<View>(R.id.sliderPpm)?.parent as? View)?.visibility =
+            if (liveHardware && caps.ppmCorrection) View.VISIBLE else View.GONE
         root.findViewById<TextView>(R.id.tvReceiverGainTitle)?.apply {
             text = if (hf) context.getString(R.string.receiver_attenuation) else "增益"
         }
